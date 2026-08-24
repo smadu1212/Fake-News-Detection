@@ -1,94 +1,61 @@
-import os
-import pickle
-import numpy as np
 import streamlit as st
-from preprocessing import clean_text
+import pickle
+import re
+import nltk
+from nltk.corpus import stopwords
 
-# Page Configuration
-st.set_page_config(
-    page_title="Fake News Detection System",
-    page_icon="📰",
-    layout="centered"
-)
+st.set_page_config(page_title="Fake News Detection System", page_icon="📰", layout="centered")
 
-# Custom Styling
-st.markdown("""
-    <style>
-    .main-title {
-        text-align: center;
-        color: #1E88E5;
-    }
-    .sub-title {
-        text-align: center;
-        color: #555;
-        margin-bottom: 30px;
-    }
-    </style>
-""", unsafe_allow_html=True)
-
-st.markdown("<h1 class='main-title'>📰 Fake News Detection System</h1>", unsafe_allow_html=True)
-st.markdown("<p class='sub-title'>NLP Project - Group 33 (Word Play)</p>", unsafe_allow_html=True)
-
-# Load Saved Vectorizer and Model
 @st.cache_resource
-def load_resources():
-    with open("models/tfidf_vectorizer.pkl", "rb") as f:
+def load_assets():
+    nltk.download('stopwords')
+    stop_words = set(stopwords.words('english'))
+    with open('models/tfidf_vectorizer.pkl', 'rb') as f:
         vectorizer = pickle.load(f)
-    
-    with open("models/logistic_regression.pkl", "rb") as f:
-        lr_model = pickle.load(f)
-        
-    return vectorizer, lr_model
+    with open('models/logistic_regression.pkl', 'rb') as f:
+        model = pickle.load(f)
+    return vectorizer, model, stop_words
 
-try:
-    vectorizer, lr_model = load_resources()
-    st.success("✅ Model & Vectorizer Loaded Successfully!")
-except Exception as e:
-    st.error("❌ Models load කරගැනීමට නොහැකි විය.")
-    st.stop()
+vectorizer, model, stop_words = load_assets()
 
-# User Input Text Area
-user_input = st.text_area(
-    "📝 පුවත හෝ ලිපිය මෙතැනට ඇතුළත් කරන්න (News Text):",
-    height=200,
-    placeholder="Paste news headline or full text article here..."
-)
+def clean_input(text):
+    text = text.lower()
+    text = re.sub(r'https?://\S+|www\.\S+', '', text)
+    text = re.sub(r'<.*?>', '', text)
+    text = re.sub(r'[^a-zA-Z\s]', '', text)
+    tokens = [w for w in text.split() if w not in stop_words and len(w) > 2]
+    return ' '.join(tokens)
 
-# Predict Button
+st.title("📰 Fake News Detection System")
+st.caption("NLP Project - Group 33 (Word Play)")
+st.success("Model & Vectorizer Loaded Successfully!")
+
+user_text = st.text_area("News Text / Headline Input:", height=160, placeholder="Paste news headline or full text article here...")
+
 if st.button("🔍 Analyze Authenticity"):
-    if not user_input.strip():
-        st.warning("⚠️ කරුණාකර පරීක්ෂා කිරීමට text එකක් ඇතුළත් කරන්න.")
+    if not user_text.strip():
+        st.warning("Please enter some text to analyze.")
     else:
-        with st.spinner("පුවත පරීක්ෂා කරමින් පවතී..."):
-            # 1. Clean Text
-            cleaned = clean_text(user_input)
-            
-            # 2. Vectorize
-            text_vector = vectorizer.transform([cleaned])
-            
-            # 3. Model Prediction Probabilities
-            probabilities = lr_model.predict_proba(text_vector)[0]
-            
-            # Dataset Mapping: Index 0 = FAKE, Index 1 = REAL (Reverse if model swapped)
-            prob_0 = probabilities[0]
-            prob_1 = probabilities[1]
+        cleaned = clean_input(user_text)
+        vec = vectorizer.transform([cleaned])
+        
+        # Binary class mapping: Index 0 = REAL, Index 1 = FAKE
+        probs = model.predict_proba(vec)[0]
+        prob_real = probs[0]
+        prob_fake = probs[1]
 
-            st.markdown("---")
-            st.subheader("📊 Analysis Results")
-            
-            # Check highest probability
-            if prob_0 > prob_1:
-                st.error("🔴 **Prediction:** FAKE NEWS")
-                st.metric(label="Confidence Score", value=f"{prob_0 * 100:.2f}%")
-            else:
-                st.success("🟢 **Prediction:** REAL NEWS")
-                st.metric(label="Confidence Score", value=f"{prob_1 * 100:.2f}%")
+        st.markdown("### 📊 Analysis Results")
+        
+        if prob_real >= prob_fake:
+            st.success("🟢 Prediction: REAL NEWS")
+            st.metric(label="Confidence Score", value=f"{prob_real * 100:.2f}%")
+        else:
+            st.error("🔴 Prediction: FAKE NEWS")
+            st.metric(label="Confidence Score", value=f"{prob_fake * 100:.2f}%")
 
-            # Probability Breakdown Bars
-            st.write("**Prediction Probabilities:**")
-            st.progress(int(prob_1 * 100), text=f"Real News Probability: {prob_1 * 100:.2f}%")
-            st.progress(int(prob_0 * 100), text=f"Fake News Probability: {prob_0 * 100:.2f}%")
+        st.markdown("**Prediction Probabilities:**")
+        st.progress(float(prob_real), text=f"Real News Probability: {prob_real * 100:.2f}%")
+        st.progress(float(prob_fake), text=f"Fake News Probability: {prob_fake * 100:.2f}%")
 
-# Disclaimer Footer
 st.markdown("---")
 st.caption("⚠️ **Disclaimer:** This AI model predicts news authenticity based on linguistic patterns. It does not perform real-time fact-checking.")
